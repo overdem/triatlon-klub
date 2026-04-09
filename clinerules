@@ -1,0 +1,764 @@
+# Triatlon Kulüp Yönetim Sistemi - Cline Rules
+
+## Project Context
+Bu proje Detay Multimedya tarafından geliştirilen, Türkiye'deki triatlon ve dayanıklılık spor kulüpleri için SaaS tabanlı yönetim platformudur.
+
+**Tech Stack:**
+- Frontend: Next.js 15 (App Router) + TypeScript + Tailwind CSS
+- Backend: Supabase (PostgreSQL + Auth + Storage + Edge Functions)
+- Payments: iyzico
+- Notifications: Twilio (SMS) + Resend (Email) + WhatsApp Business API
+- Deployment: Vercel
+
+**Current Phase:** FAZ 0 - Statik Demo Sayfalar
+
+## Core Principles
+
+### 1. Mobile-First Development
+- Her component önce mobil için tasarlanır
+- Breakpoints: sm:640px, md:768px, lg:1024px, xl:1280px
+- Touch-friendly UI elements (minimum 44×44px)
+- Swipe gestures nerede mantıklıysa kullan
+
+### 2. Type Safety
+- TypeScript strict mode ALWAYS
+- Supabase types auto-generate edilecek: `npm run types`
+- Any type kullanma, unknown veya proper type tanımla
+- Zod validation tüm form inputs için
+
+### 3. Performance First
+- Dynamic imports for heavy components
+- Image optimization (next/image)
+- Code splitting per route
+- Lazy loading for lists >20 items
+- React.memo for expensive renders
+
+### 4. Accessibility
+- Semantic HTML (nav, main, section, article)
+- ARIA labels where needed
+- Keyboard navigation support
+- Color contrast ratio min 4.5:1
+- Screen reader friendly
+
+### 5. Security
+- Environment variables NEVER commit
+- Supabase RLS policies ALWAYS enabled
+- Input sanitization
+- CSRF protection (Next.js built-in)
+- Rate limiting on API routes
+
+## File Organization
+
+### Naming Conventions
+```
+Components: PascalCase (AthleteCard.tsx)
+Utilities: camelCase (formatDate.ts)
+Constants: UPPER_SNAKE_CASE (API_ENDPOINTS.ts)
+Types: PascalCase (Athlete.ts)
+Hooks: camelCase with 'use' prefix (useAthletes.ts)
+```
+
+### Component Structure
+```tsx
+// components/dashboard/AthleteCard.tsx
+'use client'; // Sadece gerektiğinde
+
+import { type FC } from 'react';
+import { Badge } from '@/components/ui/badge';
+import type { Athlete } from '@/types/athlete';
+
+interface AthleteCardProps {
+  athlete: Athlete;
+  onEdit?: (id: string) => void;
+}
+
+export const AthleteCard: FC<AthleteCardProps> = ({ athlete, onEdit }) => {
+  return (
+    <div className="rounded-lg border bg-card p-4">
+      {/* Implementation */}
+    </div>
+  );
+};
+```
+
+### Server vs Client Components
+```tsx
+// Server Component (default in App Router)
+// app/dashboard/athletes/page.tsx
+import { createClient } from '@/lib/supabase/server';
+import { AthleteList } from '@/components/dashboard/AthleteList';
+
+export default async function AthletesPage() {
+  const supabase = createClient();
+  const { data: athletes } = await supabase
+    .from('athletes')
+    .select('*');
+  
+  return <AthleteList initialData={athletes} />;
+}
+
+// Client Component (interaktif olmalı)
+// components/dashboard/AthleteList.tsx
+'use client';
+
+import { useState } from 'react';
+import type { Athlete } from '@/types/athlete';
+
+interface AthleteListProps {
+  initialData: Athlete[];
+}
+
+export function AthleteList({ initialData }: AthleteListProps) {
+  const [athletes, setAthletes] = useState(initialData);
+  
+  return (
+    <div>
+      {athletes.map(athlete => (
+        <AthleteCard key={athlete.id} athlete={athlete} />
+      ))}
+    </div>
+  );
+}
+```
+
+## Database Rules
+
+### Migration Naming
+```
+YYYYMMDDHHMMSS_descriptive_name.sql
+
+Örnek:
+20260409120000_create_athletes_table.sql
+20260409130000_add_rls_policies.sql
+```
+
+### Query Patterns
+```typescript
+// ✅ Good: Specific select with relations
+const { data } = await supabase
+  .from('athletes')
+  .select(`
+    id,
+    full_name,
+    profile:profiles(email, phone),
+    memberships(id, status)
+  `)
+  .eq('active', true)
+  .order('created_at', { ascending: false });
+
+// ❌ Bad: Select everything
+const { data } = await supabase
+  .from('athletes')
+  .select('*');
+```
+
+### RLS Policy Pattern
+```sql
+-- Her policy için:
+-- 1. Açıklayıcı isim
+-- 2. Hangi role için olduğu
+-- 3. Hangi operation (SELECT/INSERT/UPDATE/DELETE)
+
+-- Örnek:
+CREATE POLICY "Athletes can view own profile"
+  ON athletes
+  FOR SELECT
+  USING (profile_id = auth.uid());
+
+CREATE POLICY "Coaches can view their club athletes"
+  ON athletes
+  FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM profiles
+      WHERE profiles.id = auth.uid()
+      AND profiles.role = 'coach'
+      AND profiles.club_id = athletes.club_id
+    )
+  );
+```
+
+## Code Style
+
+### Imports Order
+```tsx
+// 1. React imports
+import { useState, useEffect } from 'react';
+
+// 2. Third-party imports
+import { format } from 'date-fns';
+import { tr } from 'date-fns/locale';
+
+// 3. Internal imports - absolute paths with @/
+import { Button } from '@/components/ui/button';
+import { createClient } from '@/lib/supabase/client';
+import type { Athlete } from '@/types/athlete';
+
+// 4. Relative imports (rare, prefer absolute)
+import { helper } from './utils';
+```
+
+### Tailwind Class Order
+```tsx
+// Order: Layout -> Display -> Spacing -> Sizing -> Typography -> Visual -> Effects
+<div className="
+  flex items-center justify-between
+  px-4 py-2 gap-3
+  w-full h-12
+  text-sm font-medium
+  bg-white border border-gray-200 rounded-lg
+  hover:bg-gray-50 transition-colors
+">
+```
+
+### Conditional Rendering
+```tsx
+// ✅ Good: Early return
+if (!athlete) return null;
+if (loading) return <Spinner />;
+
+return <AthleteCard athlete={athlete} />;
+
+// ❌ Bad: Nested ternaries
+return (
+  <div>
+    {athlete ? (
+      loading ? <Spinner /> : <AthleteCard athlete={athlete} />
+    ) : null}
+  </div>
+);
+```
+
+### Error Handling
+```typescript
+// ✅ Good: Proper error handling
+try {
+  const { data, error } = await supabase
+    .from('athletes')
+    .select('*');
+  
+  if (error) throw error;
+  
+  return data;
+} catch (error) {
+  console.error('Failed to fetch athletes:', error);
+  // Show user-friendly error
+  toast.error('Sporcular yüklenirken bir hata oluştu');
+  return [];
+}
+
+// ❌ Bad: Silent failures
+const { data } = await supabase.from('athletes').select('*');
+return data || [];
+```
+
+## Environment Variables
+
+### Required Variables
+```bash
+# .env.local (NEVER commit)
+NEXT_PUBLIC_SUPABASE_URL=https://xxx.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=xxx
+SUPABASE_SERVICE_ROLE_KEY=xxx
+
+# FAZ 2+
+IYZICO_API_KEY=xxx
+IYZICO_SECRET_KEY=xxx
+IYZICO_BASE_URL=https://sandbox-api.iyzipay.com
+
+# FAZ 2+
+TWILIO_ACCOUNT_SID=xxx
+TWILIO_AUTH_TOKEN=xxx
+TWILIO_PHONE_NUMBER=xxx
+
+RESEND_API_KEY=xxx
+
+# FAZ 3+
+STRAVA_CLIENT_ID=xxx
+STRAVA_CLIENT_SECRET=xxx
+```
+
+### Accessing Variables
+```typescript
+// ✅ Client-side (NEXT_PUBLIC_ prefix)
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+// ✅ Server-side (Server Components, API Routes, Edge Functions)
+const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+// ❌ Never expose server-only keys to client
+// WRONG: Using SERVICE_ROLE_KEY in a 'use client' component
+```
+
+## Git Workflow
+
+### Branch Naming
+```
+main (production)
+├── develop (development)
+    ├── feature/athlete-crud
+    ├── feature/payment-integration
+    ├── fix/login-redirect
+    └── refactor/dashboard-layout
+```
+
+### Commit Message Format
+```
+<type>(<scope>): <subject>
+
+<body>
+
+<footer>
+```
+
+**Types:**
+- `feat`: Yeni özellik
+- `fix`: Bug fix
+- `docs`: Dokümantasyon
+- `style`: Formatting (kod değişikliği yok)
+- `refactor`: Refactoring
+- `test`: Test ekleme
+- `chore`: Maintenance
+
+**Examples:**
+```
+feat(auth): add Google OAuth login
+
+Kullanıcılar artık Google hesaplarıyla giriş yapabilir.
+Supabase Auth Google provider kullanıldı.
+
+Closes #12
+
+---
+
+fix(payments): validate payment amount before submission
+
+Negatif veya 0 tutarlı ödeme girişi engellenmiş.
+Zod validation eklendi.
+
+Fixes #45
+
+---
+
+refactor(dashboard): extract stats cards to separate components
+
+AthleteStats, PaymentStats, AttendanceStats componentlere ayrıldı.
+Kod tekrarı azaltıldı, test edilebilirlik arttı.
+```
+
+### Pre-Commit Checklist
+- [ ] TypeScript errors yok (`npm run type-check`)
+- [ ] Linting passed (`npm run lint`)
+- [ ] Component tests passed (`npm run test`)
+- [ ] No console.logs (except intentional logging)
+- [ ] Environment variables not committed
+
+## Testing Strategy
+
+### Unit Tests (Vitest)
+```typescript
+// lib/utils/formatCurrency.test.ts
+import { describe, it, expect } from 'vitest';
+import { formatCurrency } from './formatCurrency';
+
+describe('formatCurrency', () => {
+  it('formats Turkish Lira correctly', () => {
+    expect(formatCurrency(1234.56)).toBe('₺1.234,56');
+  });
+  
+  it('handles zero', () => {
+    expect(formatCurrency(0)).toBe('₺0,00');
+  });
+  
+  it('handles negative values', () => {
+    expect(formatCurrency(-500)).toBe('-₺500,00');
+  });
+});
+```
+
+### Component Tests (React Testing Library)
+```typescript
+// components/ui/Button.test.tsx
+import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { Button } from './Button';
+
+describe('Button', () => {
+  it('renders children', () => {
+    render(<Button>Click me</Button>);
+    expect(screen.getByText('Click me')).toBeInTheDocument();
+  });
+  
+  it('calls onClick when clicked', () => {
+    const handleClick = vi.fn();
+    render(<Button onClick={handleClick}>Click</Button>);
+    
+    fireEvent.click(screen.getByText('Click'));
+    expect(handleClick).toHaveBeenCalledTimes(1);
+  });
+  
+  it('is disabled when disabled prop is true', () => {
+    render(<Button disabled>Disabled</Button>);
+    expect(screen.getByText('Disabled')).toBeDisabled();
+  });
+});
+```
+
+## Documentation
+
+### Component Documentation
+```tsx
+/**
+ * Sporcu bilgi kartı komponenti
+ * 
+ * @component
+ * @example
+ * ```tsx
+ * <AthleteCard
+ *   athlete={athlete}
+ *   showActions
+ *   onEdit={(id) => router.push(`/athletes/${id}/edit`)}
+ * />
+ * ```
+ */
+interface AthleteCardProps {
+  /** Sporcu verisi */
+  athlete: Athlete;
+  /** Düzenle/Sil butonlarını göster */
+  showActions?: boolean;
+  /** Düzenle butonuna tıklandığında çağrılır */
+  onEdit?: (id: string) => void;
+  /** Sil butonuna tıklandığında çağrılır */
+  onDelete?: (id: string) => void;
+}
+
+export const AthleteCard: FC<AthleteCardProps> = ({
+  athlete,
+  showActions = false,
+  onEdit,
+  onDelete,
+}) => {
+  // Implementation
+};
+```
+
+### Function Documentation
+```typescript
+/**
+ * Türk Lirası formatında para birimi string döner
+ * 
+ * @param amount - Formatlanacak miktar
+ * @param locale - Yerel ayar (default: 'tr-TR')
+ * @returns Formatlanmış para string (örn: "₺1.234,56")
+ * 
+ * @example
+ * ```ts
+ * formatCurrency(1234.56) // "₺1.234,56"
+ * formatCurrency(0) // "₺0,00"
+ * ```
+ */
+export function formatCurrency(
+  amount: number,
+  locale: string = 'tr-TR'
+): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: 'TRY',
+  }).format(amount);
+}
+```
+
+## CLAUDE.md Auto-Update
+
+### Trigger Events
+CLAUDE.md dosyası şu durumlarda otomatik güncellenir:
+
+1. **Yeni component eklendiğinde**
+   - Component path ve purpose
+   - Props interface
+   - Usage example
+
+2. **Database schema değiştiğinde**
+   - Yeni tablo
+   - Yeni column
+   - RLS policy değişikliği
+
+3. **API route eklendiğinde**
+   - Endpoint
+   - Method
+   - Request/Response types
+
+4. **Environment variable eklendiğinde**
+   - Variable name
+   - Purpose
+   - Where used
+
+### CLAUDE.md Template
+```markdown
+# Triatlon Kulüp Yönetim Sistemi
+
+**Son Güncelleme:** [Auto-generated timestamp]
+**Current Phase:** FAZ [N]
+
+## Project Status
+
+### Completed Features
+- [x] Landing page
+- [x] Authentication flow
+- [ ] Athlete CRUD
+- [ ] Payment integration
+
+### Active Branch
+`feature/athlete-dashboard`
+
+### Recent Changes (Last 5 commits)
+1. feat(auth): Add Google OAuth
+2. fix(ui): Mobile navigation overflow
+3. refactor(api): Extract payment helpers
+4. test(payments): Add unit tests
+5. docs(readme): Update setup instructions
+
+## Tech Stack
+
+### Dependencies (package.json)
+- next: 15.x
+- react: 19.x
+- typescript: 5.x
+- @supabase/ssr: latest
+- tailwindcss: 3.x
+
+### Database Schema (Current)
+
+#### Tables
+1. **profiles**
+   - Extends auth.users
+   - Stores role, club_id
+   - RLS: User can view/edit own
+
+2. **athletes**
+   - Sporcu detayları
+   - parent_id foreign key to profiles
+   - RLS: Role-based access
+
+3. **memberships**
+   - Aidat planları
+   - RLS: Admin + coach read, admin write
+
+4. **payments**
+   - Ödeme kayıtları
+   - iyzico_transaction_id for integration
+   - RLS: Admin full, athlete view own
+
+[Auto-generated from MASTER.md schema]
+
+## Component Library
+
+### UI Components (components/ui/)
+- `Button` - Primary/secondary/outline variants
+- `Card` - Container with header/body/footer
+- `Input` - Form input with validation states
+- `Badge` - Status indicators
+- `Avatar` - User profile images
+
+### Dashboard Components (components/dashboard/)
+- `StatsCard` - Metric display with icon
+- `AthleteList` - Searchable table
+- `PaymentTable` - Sortable payment history
+- `WorkoutCalendar` - Weekly training view
+
+## API Routes
+
+### Auth
+- POST `/api/auth/signin` - Email/password login
+- POST `/api/auth/signup` - User registration
+- POST `/api/auth/signout` - Logout
+
+### Athletes (FAZ 1+)
+- GET `/api/athletes` - List all
+- GET `/api/athletes/[id]` - Get by ID
+- POST `/api/athletes` - Create
+- PATCH `/api/athletes/[id]` - Update
+- DELETE `/api/athletes/[id]` - Soft delete
+
+## Environment Setup
+
+### Required Variables
+```
+NEXT_PUBLIC_SUPABASE_URL=https://[project].supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=[anon-key]
+SUPABASE_SERVICE_ROLE_KEY=[service-key]
+```
+
+### Optional (FAZ 2+)
+```
+IYZICO_API_KEY=[sandbox-key]
+TWILIO_ACCOUNT_SID=[sid]
+RESEND_API_KEY=[key]
+```
+
+## Known Issues
+
+### Open Bugs
+- [ ] #23 - Mobile nav flickers on iOS Safari
+- [ ] #45 - Payment amount validation edge case
+
+### Tech Debt
+- [ ] Extract form validation to shared hook
+- [ ] Add loading skeletons to all data tables
+- [ ] Implement proper error boundaries
+
+## Development Commands
+
+```bash
+# Development
+npm run dev
+
+# Build
+npm run build
+
+# Type check
+npm run type-check
+
+# Lint
+npm run lint
+
+# Test
+npm run test
+
+# Generate Supabase types
+npm run types
+
+# Database migrations
+npm run db:migrate
+npm run db:reset
+npm run db:seed
+```
+
+## Deployment
+
+**Platform:** Vercel
+**URL:** https://triatlon-klub.vercel.app
+**Branch:** `main` auto-deploys to production
+
+### Preview Deployments
+Every PR creates preview deployment
+
+## Support & Resources
+
+**MASTER Plan:** TRIATLON-MASTER.md
+**Documentation:** /docs
+**Design System:** Figma (link)
+**API Docs:** /docs/api
+```
+
+## Special Instructions for Cline
+
+### When Starting a New Feature
+1. Read TRIATLON-MASTER.md to understand full context
+2. Check current FAZ in MASTER.md
+3. Review related database schema
+4. Check existing components to reuse
+5. Create feature branch: `feature/[name]`
+6. Write failing tests first (TDD when possible)
+7. Implement feature
+8. Update CLAUDE.md
+9. Commit with proper message
+
+### When Encountering Issues
+1. Check Supabase Dashboard for RLS errors
+2. Check browser console for client errors
+3. Check Vercel logs for server errors
+4. Check if environment variables are set
+5. Verify TypeScript types are up to date
+6. Ask user before making breaking changes
+
+### Before Each Commit
+1. Run `npm run type-check`
+2. Run `npm run lint`
+3. Run `npm run test` (when tests exist)
+4. Check no console.logs committed
+5. Update CLAUDE.md if needed
+6. Write descriptive commit message
+
+### Code Review Self-Check
+- [ ] Mobile responsive?
+- [ ] Accessible (keyboard, screen reader)?
+- [ ] Error states handled?
+- [ ] Loading states shown?
+- [ ] TypeScript strict?
+- [ ] Performance optimized?
+- [ ] Security checked (RLS, input validation)?
+
+## Turkish Language Guidelines
+
+### UI Text
+- Buttons: İmperative form (Kaydet, İptal, Gönder)
+- Labels: Noun form (Ad Soyad, E-posta, Telefon)
+- Descriptions: Informal 2nd person (Sporcunuzu seçin)
+- Errors: Formal but friendly (Lütfen geçerli bir e-posta girin)
+
+### Date/Time Formatting
+```typescript
+import { format } from 'date-fns';
+import { tr } from 'date-fns/locale';
+
+// ✅ Turkish format
+format(date, 'dd MMMM yyyy', { locale: tr }); // "9 Nisan 2026"
+format(date, 'dd.MM.yyyy'); // "09.04.2026"
+
+// Currency
+new Intl.NumberFormat('tr-TR', {
+  style: 'currency',
+  currency: 'TRY'
+}).format(amount); // "₺1.234,56"
+```
+
+### Pluralization
+```typescript
+// Helper function
+function pluralize(count: number, singular: string, plural: string) {
+  return count === 1 ? singular : plural;
+}
+
+// Usage
+`${count} ${pluralize(count, 'sporcu', 'sporcu')}` // Same in Turkish
+`${count} ${pluralize(count, 'antrenman', 'antrenman')}`
+```
+
+## Performance Budgets
+
+### Core Web Vitals Targets
+- LCP (Largest Contentful Paint): < 2.5s
+- FID (First Input Delay): < 100ms
+- CLS (Cumulative Layout Shift): < 0.1
+
+### Bundle Size
+- Initial JS: < 200kb gzipped
+- Initial CSS: < 50kb
+- Page-specific JS: < 100kb each
+
+### Database
+- Query response time: < 100ms
+- API response time: < 500ms
+- Realtime latency: < 50ms
+
+## Monitoring & Alerts
+
+### What to Track
+- Error rate (Sentry)
+- Page load times (Vercel Analytics)
+- API latency (Supabase Dashboard)
+- Database size (Supabase Dashboard)
+- User sessions (Supabase Auth)
+
+### Alert Thresholds
+- Error rate > 1%
+- API latency > 1s
+- Database connections > 80%
+- Disk usage > 80%
+
+---
+
+**Questions?** Check TRIATLON-MASTER.md or ask user.
+
+**Remember:** Mobile-first, Type-safe, Performance-focused, User-friendly.
